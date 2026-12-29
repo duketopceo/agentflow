@@ -14,7 +14,7 @@ const BASE = process.env.AGENTFLOW_OPENROUTER_BASE ?? 'https://openrouter.ai/api
 const URL = `${BASE}/chat/completions`;
 const BATCH_URL = `${BASE}/batches`;
 const ATTRIBUTION_HEADERS = {
-  'HTTP-Referer': 'https://github.com/LukeDuke-Bartlett/agentflow',
+  'HTTP-Referer': 'https://github.com/duketopceo/agentflow',
   'X-Title': 'agentflow',
 };
 

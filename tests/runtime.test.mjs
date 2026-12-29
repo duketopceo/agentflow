@@ -806,6 +806,19 @@ test('reapStrays kills a live journaled process group, leaves dead and foreign o
     try { process.kill(-other.pid, 'SIGKILL'); } catch {}
     try { other.kill('SIGKILL'); } catch {}
   }
+
+  // Missing recorded binary identity -> left alone rather than killed.
+  const unknown = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try { process.setpgid(unknown.pid, unknown.pid); } catch {}
+  try {
+    lines.length = 0;
+    reapStrays(new Map([[3, { i: 3, label: 'unknown', pid: unknown.pid, bin: '' }]]), tell);
+    assert.ok(lines.some((l) => l.includes('no recorded binary identity')));
+    assert.doesNotThrow(() => process.kill(unknown.pid, 0));
+  } finally {
+    try { process.kill(-unknown.pid, 'SIGKILL'); } catch {}
+    try { unknown.kill('SIGKILL'); } catch {}
+  }
 });
 
 test('spawn records are journaled for real harness spawns only', async () => {

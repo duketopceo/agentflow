@@ -1,5 +1,5 @@
 import { readFileSync, existsSync, rmSync } from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -30,17 +30,31 @@ const replayable = (rec, fp) => rec != null && (rec.fp == null || rec.fp === fp)
 // call never settled is a mid-execution orphan: if the process group is still
 // alive it keeps mutating the checkout while the resumed run re-issues the
 // same unit. The journaled pid doubles as the group id (adapters spawn
-// detached + setpgid). /proc is the only portable liveness+identity check we
-// have: no /proc entry means the group is already gone; an argv[0] that does
-// not name the recorded binary means pid reuse — leave it alone either way.
+// detached + setpgid). Use /proc when available, otherwise POSIX ps (macOS).
+// A missing entry means the group is already gone; an argv0 that does not name
+// the recorded binary means pid reuse — leave it alone either way.
+function processCommand(pgid) {
+  try { return readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0')[0]; }
+  catch {
+    try {
+      return execFileSync('ps', ['-p', String(pgid), '-o', 'comm='], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch { return null; }
+  }
+}
+
 export function reapStrays(spawns, tell = () => {}) {
   for (const [i, rec] of spawns) {
     const pgid = rec?.pid;
     if (typeof pgid !== 'number' || pgid <= 1) continue;
-    let argv0;
-    try { argv0 = readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0')[0]; }
-    catch { continue; }
-    if (!argv0.includes(rec.bin ?? '')) {
+    const argv0 = processCommand(pgid);
+    if (!argv0) continue;
+    if (typeof rec.bin !== 'string' || !rec.bin) {
+      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} has no recorded binary identity — left alone`);
+      continue;
+    }
+    if (!argv0.includes(rec.bin)) {
       tell(`stray check [${i}] ${rec.label}: pgid ${pgid} alive but argv0 is '${argv0}' not '${rec.bin}' — left alone`);
       continue;
     }

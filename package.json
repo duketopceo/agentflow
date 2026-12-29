@@ -1,6 +1,6 @@
 {
   "name": "@lukedaduke/agentflow",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Cross-harness dynamic workflows: script-driven multi-agent orchestration for devin, claude, codex, opencode",
   "type": "module",
   "bin": {
@@ -13,7 +13,9 @@
     "./v2": "./plugins/agentflow/v2.mjs"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node scripts/sync-manifests.mjs --check && node --test",
+    "check:manifests": "node scripts/sync-manifests.mjs --check",
+    "sync:manifests": "node scripts/sync-manifests.mjs",
     "doctor": "bin/agentflow doctor"
   },
   "engines": {

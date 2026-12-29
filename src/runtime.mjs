@@ -36,9 +36,10 @@ const replayable = (rec, fp) => rec != null && (rec.fp == null || rec.fp === fp)
 function processCommand(pgid) {
   try { return readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0')[0]; }
   catch {
+    if (existsSync('/proc/self/cmdline')) return null;
     try {
       return execFileSync('ps', ['-p', String(pgid), '-o', 'comm='], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
       }).trim();
     } catch { return null; }
   }

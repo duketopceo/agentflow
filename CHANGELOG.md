@@ -27,7 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Journal resume, output decoding, CLI flag handling, and run teardown hardening.
-- Stray process-group reaping on resume now checks process identity and works on macOS.
 - Stop and detach run verification now supports macOS.
 - Copyright holder updated to Herzog LLC.
 - Release versions are synced from `package.json` to plugin manifests and lockfile roots with `npm run sync:manifests`; `npm test` fails on drift.

@@ -24,6 +24,15 @@ function copyReleaseFiles(t) {
   return dir;
 }
 
+function setVersion(dir, file, from, to) {
+  const path = join(dir, file);
+  writeFileSync(path, readFileSync(path, 'utf8').replace(`"version": "${from}"`, `"version": "${to}"`));
+}
+
+function runCheck(dir) {
+  return spawnSync(process.execPath, [scriptPath, '--check'], { cwd: dir, encoding: 'utf8' });
+}
+
 test('manifest check passes on the repository copy', (t) => {
   const dir = copyReleaseFiles(t);
   const result = syncManifests(dir, { check: true });
@@ -35,8 +44,7 @@ test('check reports drift and sync repairs it without reformatting', (t) => {
   const dir = copyReleaseFiles(t);
   const target = join(dir, '.claude-plugin/plugin.json');
   const original = readFileSync(target, 'utf8');
-  const drifted = original.replace(`"version": "${baseVersion}"`, '"version": "9.9.9"');
-  writeFileSync(target, drifted);
+  setVersion(dir, '.claude-plugin/plugin.json', baseVersion, '9.9.9');
 
   const check = syncManifests(dir, { check: true });
   assert.deepEqual(check.mismatches, [{ file: '.claude-plugin/plugin.json', actual: '9.9.9', expected: baseVersion }]);
@@ -77,16 +85,33 @@ test('sync propagates a new package version to every manifest and lock root', (t
 test('missing target manifest fails the CLI check clearly', (t) => {
   const dir = copyReleaseFiles(t);
   rmSync(join(dir, 'plugin.json'));
-  const result = spawnSync(process.execPath, [scriptPath, '--check'], { cwd: dir, encoding: 'utf8' });
+  const result = runCheck(dir);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing manifest: plugin\.json/);
 });
 
 test('CLI check exits non-zero on drift', (t) => {
   const dir = copyReleaseFiles(t);
-  const target = join(dir, 'gemini-extension.json');
-  writeFileSync(target, readFileSync(target, 'utf8').replace(`"version": "${baseVersion}"`, '"version": "0.0.1"'));
-  const result = spawnSync(process.execPath, [scriptPath, '--check'], { cwd: dir, encoding: 'utf8' });
+  setVersion(dir, 'gemini-extension.json', baseVersion, '0.0.1');
+  const result = runCheck(dir);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, new RegExp(`version drift: gemini-extension\\.json is 0\\.0\\.1, expected ${baseVersion.replace(/\./g, '\\.')}`));
+  assert.ok(result.stderr.includes(`version drift: gemini-extension.json is 0.0.1, expected ${baseVersion}`));
+});
+
+test('lockfile top-level drift reports the actual version', (t) => {
+  const dir = copyReleaseFiles(t);
+  setVersion(dir, 'package-lock.json', baseVersion, '8.8.8');
+  const check = syncManifests(dir, { check: true });
+  assert.deepEqual(check.mismatches, [{ file: 'package-lock.json', actual: '8.8.8', expected: baseVersion }]);
+  assert.deepEqual(syncManifests(dir).updated, ['package-lock.json']);
+  assert.equal(syncManifests(dir, { check: true }).mismatches.length, 0);
+});
+
+test('lockfile missing root package version fails clearly', (t) => {
+  const dir = copyReleaseFiles(t);
+  const path = join(dir, 'package-lock.json');
+  const lock = JSON.parse(readFileSync(path, 'utf8'));
+  delete lock.packages[''].version;
+  writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`);
+  assert.throws(() => syncManifests(dir, { check: true }), /package-lock\.json root package has no valid version string/);
 });

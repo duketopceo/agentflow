@@ -16,41 +16,45 @@ export const VERSION_TARGETS = [
   { file: 'package-lock.json', kind: 'lock' },
 ];
 
-const SINGLE_VERSION = /("version"\s*:\s*")[^"]*(")/;
-const ROOT_VERSION = /(^  "version"\s*:\s*")[^"]*(")/m;
-const WORKSPACE_VERSION = /("version"\s*:\s*")[^"]*(")/;
+const SINGLE_VERSION = /("version"\s*:\s*")([^"]*)(")/;
+const ROOT_VERSION = /(^  "version"\s*:\s*")([^"]*)(")/m;
 
 function parseJson(text, path) {
   try { return JSON.parse(text); }
   catch (e) { throw new Error(`invalid JSON in ${path}: ${e.message}`); }
 }
 
+function requireVersion(value, label) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${label} has no valid version string`);
+  }
+  return value;
+}
+
 function readSourceVersion(root) {
   const path = join(root, 'package.json');
   if (!existsSync(path)) throw new Error('missing source manifest: package.json');
-  const version = parseJson(readFileSync(path, 'utf8'), 'package.json').version;
-  if (typeof version !== 'string' || !version.trim()) {
-    throw new Error('package.json has no valid version string');
-  }
-  return version;
+  return requireVersion(parseJson(readFileSync(path, 'utf8'), 'package.json').version, 'package.json');
 }
 
 function replaceOnce(text, pattern, version, label) {
   if (!pattern.test(text)) throw new Error(`version field not found in ${label}`);
-  return text.replace(pattern, (_, before, after) => `${before}${version}${after}`);
+  return text.replace(pattern, (_, before, _old, after) => `${before}${version}${after}`);
 }
 
 function setLockVersions(text, version) {
   const parsed = parseJson(text, 'package-lock.json');
+  requireVersion(parsed.version, 'package-lock.json');
   if (!parsed.packages || !parsed.packages['']) {
     throw new Error('package-lock.json has no root package entry');
   }
+  requireVersion(parsed.packages[''].version, 'package-lock.json root package');
   let next = replaceOnce(text, ROOT_VERSION, version, 'package-lock.json');
   const rootStart = next.indexOf('\n    "": {');
   if (rootStart === -1) throw new Error('package-lock.json has no root package block');
   const head = next.slice(0, rootStart);
   const tail = next.slice(rootStart);
-  next = head + replaceOnce(tail, WORKSPACE_VERSION, version, 'package-lock.json packages[""]');
+  next = head + replaceOnce(tail, SINGLE_VERSION, version, 'package-lock.json packages[""]');
   return next;
 }
 
@@ -60,13 +64,12 @@ function updateTarget(text, kind, version, file) {
   return replaceOnce(text, SINGLE_VERSION, version, file);
 }
 
-function targetVersion(text, kind, file) {
+function targetVersion(text, kind, file, expected) {
   if (kind === 'lock') {
     const parsed = parseJson(text, file);
-    return parsed.packages?.['']?.version ?? parsed.version;
+    return [parsed.version, parsed.packages[''].version].find((value) => value !== expected);
   }
-  const match = text.match(SINGLE_VERSION);
-  return match ? parseJson(text, file).version ?? text.match(/version"\s*:\s*"([^"]*)"/)?.[1] : undefined;
+  return text.match(SINGLE_VERSION)?.[2];
 }
 
 export function syncManifests(root, { check = false } = {}) {
@@ -79,11 +82,12 @@ export function syncManifests(root, { check = false } = {}) {
     if (!existsSync(path)) throw new Error(`missing manifest: ${target.file}`);
     const before = readFileSync(path, 'utf8');
     const after = updateTarget(before, target.kind, version, target.file);
-    const actual = check ? targetVersion(before, target.kind, target.file) : undefined;
 
     if (before !== after) {
-      if (check) mismatches.push({ file: target.file, actual: actual ?? 'unknown', expected: version });
-      else {
+      if (check) {
+        const actual = targetVersion(before, target.kind, target.file, version);
+        mismatches.push({ file: target.file, actual: actual ?? 'unknown', expected: version });
+      } else {
         writeFileSync(path, after);
         updated.push(target.file);
       }

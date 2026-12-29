@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -94,6 +94,16 @@ test('CLI check exits non-zero on drift', (t) => {
   const dir = copyReleaseFiles(t);
   setVersion(dir, 'gemini-extension.json', baseVersion, '0.0.1');
   const result = runCheck(dir);
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`version drift: gemini-extension.json is 0.0.1, expected ${baseVersion}`));
+});
+
+test('CLI check runs through a symlinked entry path', (t) => {
+  const dir = copyReleaseFiles(t);
+  const link = join(dir, 'check-link.mjs');
+  symlinkSync(scriptPath, link);
+  setVersion(dir, 'gemini-extension.json', baseVersion, '0.0.1');
+  const result = spawnSync(process.execPath, [link, '--check'], { cwd: dir, encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.ok(result.stderr.includes(`version drift: gemini-extension.json is 0.0.1, expected ${baseVersion}`));
 });

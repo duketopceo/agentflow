@@ -20,8 +20,7 @@ delivered as a portable subprocess runner.
 
 ![agentflow social card: the mark, wordmark and an illustrative run ledger](assets/brand/social-card.png)
 
-> The image is a design proposal with illustrative log lines, not a capture.
-> TODO: replace with a real terminal recording of `agentflow tail` on a live run (needs paid or free-tier model calls, so it was not recorded here).
+> The image is illustrative: the run ledger is sample content, not a live capture.
 
 ## Install
 
@@ -213,11 +212,11 @@ checkout; `clean` reclaims them after the run ends.
 
 ## Status
 
-Early development, v0.2. Plans and priorities are in [ROADMAP.md](ROADMAP.md).
+Early development, v0.3. Plans and priorities are in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
-Run `node --test`. Keep changes small and add a test for adapter behaviour; see
+Run `npm test`. Keep changes small and add a test for adapter behaviour; see
 `docs/solutions/agent-orchestration/` for the invariants (notably that every
 `spawnAgent` override must call `applyVia`). Open a PR; the default branch is
 protected.

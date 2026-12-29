@@ -16,6 +16,12 @@ in a scratch dir). Published via a granular access token
 minted through the BrowserOS neo web session after the account suspension
 lifted.
 
+**Next release — 0.3.0 (pending):** Version 0.3.0 is staged in the repository
+with `CHANGELOG.md` and synced manifests. It is not tagged or published yet.
+After merge: confirm `npm test` is green, push tag `v0.3.0`, approve the
+`release.yml` `npm` environment, and verify the registry shows 0.3.0 with
+provenance before updating the published-version tables.
+
 **Decision (2026-10-13):** published name is **`@lukedaduke/agentflow`** —
 the bare `agentflow` is rejected by npm's similarity guard (`403: too
 similar to existing package agent-flow`). The `agentflow` CLI binary name
@@ -46,13 +52,14 @@ recovery procedure including the pacing rule.
 
 ## Pre-publish checklist
 
-1. `package.json`: `"name": "@lukedaduke/agentflow"` — done; no `private`
-   field; `files` whitelist verified (51 files, ~67.7 kB tarball).
-2. `npm pack --dry-run` — eyeball the tarball list.
-3. `NPM_TOKEN=<granular> npm publish --access public --userconfig <rc>`.
-4. Keep `version` in `package.json`, `plugin.json`, `gemini-extension.json`,
-   and `plugins/agentflow/package.json` in lockstep — Gemini's crawler keys
-   manifest `version` to the GitHub release tag.
+1. Set the version in `package.json`, then run `npm run sync:manifests`.
+   `package.json` is the only version source; the script updates plugin
+   manifests and the lockfile root fields.
+2. Run `npm test`. The test script runs `sync-manifests.mjs --check` before
+   the suite, so drift fails locally and in CI.
+3. Run `npm pack --dry-run` and inspect the tarball list.
+4. Push the matching `vX.Y.Z` tag and approve the `release.yml` `npm`
+   environment. Do not publish with a long-lived token.
 
 ## Post-publish
 

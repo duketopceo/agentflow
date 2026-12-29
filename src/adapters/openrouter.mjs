@@ -13,6 +13,10 @@ import { apiKey } from '../keyring.mjs';
 const BASE = process.env.AGENTFLOW_OPENROUTER_BASE ?? 'https://openrouter.ai/api/v1';
 const URL = `${BASE}/chat/completions`;
 const BATCH_URL = `${BASE}/batches`;
+const ATTRIBUTION_HEADERS = {
+  'HTTP-Referer': 'https://github.com/duketopceo/agentflow',
+  'X-Title': 'agentflow',
+};
 
 const errResult = (message, { code = null, timedOut = false, permissionDenied = false } = {}) =>
   ({ ok: false, error: { message, stderrTail: '', code, timedOut, permissionDenied } });
@@ -49,7 +53,7 @@ export default {
     try {
       r = await doFetch(URL, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...ATTRIBUTION_HEADERS },
         body: JSON.stringify(this.buildBody(s)),
         signal: AbortSignal.any(signals),
       });
@@ -88,7 +92,7 @@ export default {
       if (spec.signal) signals.push(spec.signal);
       r = await (spec.fetchImpl ?? fetch)(BATCH_URL, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...ATTRIBUTION_HEADERS },
         body: JSON.stringify({ endpoint: '/v1/chat/completions', model, requests }),
         signal: AbortSignal.any(signals),
       });
@@ -115,7 +119,7 @@ export default {
       const signals = [AbortSignal.timeout(30_000)];
       if (spec.signal) signals.push(spec.signal);
       r = await (spec.fetchImpl ?? fetch)(`${BATCH_URL}/${encodeURIComponent(id)}`, {
-        headers: { Authorization: `Bearer ${key}` },
+        headers: { Authorization: `Bearer ${key}`, ...ATTRIBUTION_HEADERS },
         signal: AbortSignal.any(signals),
       });
       data = await r.json().catch(() => null);

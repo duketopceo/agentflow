@@ -9,6 +9,7 @@ import { cacheKey, cacheRead, cacheWrite } from './cache.mjs';
 import { validateJson } from './adapters/base.mjs';
 import { getAdapter } from './adapters/index.mjs';
 import { Spine } from './spine.mjs';
+import { procStartMs } from './process.mjs';
 
 const KNOWN_AGENT_OPTS = new Set(['label', 'model', 'schema', 'worktree', 'cwd', 'timeout', 'permission', 'via', 'reasoningEffort', 'retries', 'schemaRetries', 'fetchImpl', 'harness']);
 const DEFAULT_GRACE_MS = 8000;
@@ -31,8 +32,10 @@ const replayable = (rec, fp) => rec != null && (rec.fp == null || rec.fp === fp)
 // alive it keeps mutating the checkout while the resumed run re-issues the
 // same unit. The journaled pid doubles as the group id (adapters spawn
 // detached + setpgid). Use /proc when available, otherwise POSIX ps (macOS).
-// A missing entry means the group is already gone; an argv0 that does not name
-// the recorded binary means pid reuse — leave it alone either way.
+// A live pid alone is not proof of identity — pids get reused — so both the
+// executable name and the process start time must match the journal record
+// before any signal is sent. A missing entry means the group is already gone;
+// any mismatch or unverifiable record leaves the process alone.
 function processCommand(pgid) {
   try { return readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0')[0]; }
   catch {
@@ -45,18 +48,40 @@ function processCommand(pgid) {
   }
 }
 
+// Executable identity is the basename only: a recorded path such as
+// `/usr/local/bin/claude` must match a live `claude` (and vice versa), while a
+// substring such as `eep` must never match `sleep`.
+const exeName = (p) => basename(String(p).trim());
+
 export function reapStrays(spawns, tell = () => {}) {
   for (const [i, rec] of spawns) {
     const pgid = rec?.pid;
     if (typeof pgid !== 'number' || pgid <= 1) continue;
     const argv0 = processCommand(pgid);
     if (!argv0) continue;
-    if (typeof rec.bin !== 'string' || !rec.bin) {
+    if (typeof rec.bin !== 'string' || !rec.bin.trim()) {
       tell(`stray check [${i}] ${rec.label}: pgid ${pgid} has no recorded binary identity — left alone`);
       continue;
     }
-    if (!argv0.includes(rec.bin)) {
-      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} alive but argv0 is '${argv0}' not '${rec.bin}' — left alone`);
+    const recName = exeName(rec.bin);
+    const liveName = exeName(argv0);
+    if (!recName || liveName !== recName) {
+      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} alive but executable is '${liveName || argv0}' not '${recName || rec.bin}' — left alone`);
+      continue;
+    }
+    const at = typeof rec.at === 'string' ? Date.parse(rec.at) : NaN;
+    if (!Number.isFinite(at)) {
+      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} has no valid spawn timestamp ('${rec.at ?? ''}') — start time unverifiable, left alone`);
+      continue;
+    }
+    let startedMs;
+    try { startedMs = procStartMs(pgid, at); }
+    catch (e) {
+      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} start time unverifiable (${e.message}) — left alone`);
+      continue;
+    }
+    if (!Number.isFinite(startedMs) || Math.abs(startedMs - at) > 5_000) {
+      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} start time does not match journal (${Number.isFinite(startedMs) ? new Date(startedMs).toISOString() : startedMs} vs ${rec.at}) — pid likely reused, left alone`);
       continue;
     }
     try { process.kill(-pgid, 'SIGKILL'); }

@@ -7,19 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-28
+## [0.3.0] - Pending
 
 ### Added
 
 - `agentflow init` for idempotent project initialization.
 - Phase-grouped `agentflow watch` view with result one-liners and declared-phase previews.
-- `agentflow --detach --tmux` live watch split-pane.
+- `agentflow run <script> --detach --tmux` live watch split-pane.
 - First-party Hermes adapter.
 - Per-call `harness` option for selecting an adapter per agent call.
 - Validated structured output with schema repair retries.
 - Runtime determinism enforcement for `Date`, `Math.random`, and crypto randomness, with an opt-out flag.
 - Script contract parity with Claude workflows: return values, `--args-json`, and exit sandbox.
-- Fingerprint-guarded journal replay so stale results cannot surface after input changes.
+- Fingerprint-guarded journal replay for newly recorded results; legacy records without fingerprints replay unconditionally.
 - Workflow library `audit` and `migrate` scripts plus run-level `cwd`.
 - `agent-task-queue` integration for serializing expensive operations across workers.
 - Optional debug spine with `AGENTFLOW_DEBUG=1`.
@@ -33,6 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Resumed runs no longer replay stale results when prompt, model, schema, worktree, cwd, permission, routing, or reasoning options change.
-- Stray journaled process groups are killed on macOS and Linux when their recorded binary identity matches.
-- Process groups with an unverifiable identity are left alone instead of signaled.
+- Resumed runs no longer replay stale fingerprinted results when prompt, model, schema, worktree, cwd, permission, routing, or reasoning options change; legacy journal records without fingerprints replay as before.
+- Stray journaled process groups are killed on macOS and Linux only when recorded executable name and process start time match.
+- Process groups with an unverifiable identity or mismatched start time are left alone.

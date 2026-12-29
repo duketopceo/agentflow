@@ -779,27 +779,29 @@ test('reapStrays kills a live journaled process group, leaves dead and foreign o
   const lines = [];
   const tell = (s) => lines.push(s);
   try {
-    // Live group, matching binary name -> killed.
-    reapStrays(new Map([[0, { i: 0, label: 'U2', pid: sleeper.pid, bin: 'sleep' }]]), tell);
+    // Live group, matching executable name and recent spawn time -> killed.
+    // The recorded path is a full path while the live argv0 is `sleep`: the
+    // basename comparison must match them.
+    reapStrays(new Map([[0, { i: 0, label: 'U2', pid: sleeper.pid, bin: '/bin/sleep', at: new Date().toISOString() }]]), tell);
     await new Promise((r) => setTimeout(r, 100));
     assert.throws(() => process.kill(sleeper.pid, 0), /ESRCH/);
     assert.ok(lines.some((l) => l.includes('reaped stray [0] U2')));
 
     // Already-dead pgid -> skipped silently.
     lines.length = 0;
-    reapStrays(new Map([[1, { i: 1, label: 'dead', pid: sleeper.pid, bin: 'sleep' }]]), tell);
+    reapStrays(new Map([[1, { i: 1, label: 'dead', pid: sleeper.pid, bin: 'sleep', at: new Date().toISOString() }]]), tell);
     assert.equal(lines.length, 0);
   } finally {
     try { process.kill(-sleeper.pid, 'SIGKILL'); } catch {}
     try { sleeper.kill('SIGKILL'); } catch {}
   }
 
-  // argv0 mismatch (pid reuse guard) -> left alone with a warning.
+  // Executable name mismatch (pid reuse guard) -> left alone with a warning.
   const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
   try { process.setpgid(other.pid, other.pid); } catch {}
   try {
     lines.length = 0;
-    reapStrays(new Map([[2, { i: 2, label: 'foreign', pid: other.pid, bin: 'opencode' }]]), tell);
+    reapStrays(new Map([[2, { i: 2, label: 'foreign', pid: other.pid, bin: 'opencode', at: new Date().toISOString() }]]), tell);
     assert.ok(lines.some((l) => l.includes('left alone')));
     assert.doesNotThrow(() => process.kill(other.pid, 0)); // still alive
   } finally {
@@ -812,12 +814,63 @@ test('reapStrays kills a live journaled process group, leaves dead and foreign o
   try { process.setpgid(unknown.pid, unknown.pid); } catch {}
   try {
     lines.length = 0;
-    reapStrays(new Map([[3, { i: 3, label: 'unknown', pid: unknown.pid, bin: '' }]]), tell);
+    reapStrays(new Map([[3, { i: 3, label: 'unknown', pid: unknown.pid, bin: '', at: new Date().toISOString() }]]), tell);
     assert.ok(lines.some((l) => l.includes('no recorded binary identity')));
     assert.doesNotThrow(() => process.kill(unknown.pid, 0));
   } finally {
     try { process.kill(-unknown.pid, 'SIGKILL'); } catch {}
     try { unknown.kill('SIGKILL'); } catch {}
+  }
+});
+
+test('reapStrays refuses a reused pid whose start time does not match the journal', () => {
+  const sleeper = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try { process.setpgid(sleeper.pid, sleeper.pid); } catch {}
+  const lines = [];
+  const tell = (s) => lines.push(s);
+  try {
+    // Matching binary name, but the journal says the process started 120s
+    // ago while the live process is fresh: pid was reused -> never signal.
+    reapStrays(new Map([[0, { i: 0, label: 'reused', pid: sleeper.pid, bin: 'sleep', at: new Date(Date.now() - 120_000).toISOString() }]]), tell);
+    assert.ok(lines.some((l) => l.includes('start time does not match journal') && l.includes('left alone')), `expected start-time warning, got: ${JSON.stringify(lines)}`);
+    assert.doesNotThrow(() => process.kill(sleeper.pid, 0)); // still alive
+  } finally {
+    try { process.kill(-sleeper.pid, 'SIGKILL'); } catch {}
+    try { sleeper.kill('SIGKILL'); } catch {}
+  }
+});
+
+test('reapStrays requires an exact executable-name match, not a substring', () => {
+  const sleeper = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try { process.setpgid(sleeper.pid, sleeper.pid); } catch {}
+  const lines = [];
+  const tell = (s) => lines.push(s);
+  try {
+    // 'eep' is a substring of the live `sleep` argv0 but not its basename.
+    reapStrays(new Map([[0, { i: 0, label: 'substr', pid: sleeper.pid, bin: 'eep', at: new Date().toISOString() }]]), tell);
+    assert.ok(lines.some((l) => l.includes("executable is 'sleep' not 'eep'") && l.includes('left alone')), `expected name-mismatch warning, got: ${JSON.stringify(lines)}`);
+    assert.doesNotThrow(() => process.kill(sleeper.pid, 0)); // still alive
+  } finally {
+    try { process.kill(-sleeper.pid, 'SIGKILL'); } catch {}
+    try { sleeper.kill('SIGKILL'); } catch {}
+  }
+});
+
+test('reapStrays leaves a process alone when the spawn timestamp is missing or invalid', () => {
+  const sleeper = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try { process.setpgid(sleeper.pid, sleeper.pid); } catch {}
+  const lines = [];
+  const tell = (s) => lines.push(s);
+  try {
+    reapStrays(new Map([
+      [0, { i: 0, label: 'missing-at', pid: sleeper.pid, bin: 'sleep' }],
+      [1, { i: 1, label: 'invalid-at', pid: sleeper.pid, bin: 'sleep', at: 'not-a-timestamp' }],
+    ]), tell);
+    assert.equal(lines.filter((l) => l.includes('start time unverifiable') && l.includes('left alone')).length, 2, `expected two unverifiable warnings, got: ${JSON.stringify(lines)}`);
+    assert.doesNotThrow(() => process.kill(sleeper.pid, 0)); // still alive
+  } finally {
+    try { process.kill(-sleeper.pid, 'SIGKILL'); } catch {}
+    try { sleeper.kill('SIGKILL'); } catch {}
   }
 });
 

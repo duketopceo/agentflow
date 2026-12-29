@@ -10,12 +10,25 @@ import { syncManifests, VERSION_TARGETS } from '../scripts/sync-manifests.mjs';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scriptPath = join(repoRoot, 'scripts/sync-manifests.mjs');
 const baseVersion = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version;
+// Deliberately not derived from VERSION_TARGETS, so dropping a release manifest fails.
+const EXPECTED_TARGETS = [
+  { file: 'plugin.json', kind: 'single' },
+  { file: 'plugins/agentflow/package.json', kind: 'single' },
+  { file: 'gemini-extension.json', kind: 'single' },
+  { file: '.claude-plugin/plugin.json', kind: 'single' },
+  { file: '.claude-plugin/marketplace.json', kind: 'single' },
+  { file: '.codex-plugin/plugin.json', kind: 'single' },
+  { file: '.cursor-plugin/plugin.json', kind: 'single' },
+  { file: '.devin-plugin/plugin.json', kind: 'single' },
+  { file: '.factory-plugin/plugin.json', kind: 'single' },
+  { file: 'package-lock.json', kind: 'lock' },
+];
 
 function copyReleaseFiles(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agentflow-manifests-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   copyFileSync(join(repoRoot, 'package.json'), join(dir, 'package.json'));
-  for (const target of VERSION_TARGETS) {
+  for (const target of EXPECTED_TARGETS) {
     const source = join(repoRoot, target.file);
     const dest = join(dir, target.file);
     mkdirSync(dirname(dest), { recursive: true });
@@ -32,6 +45,11 @@ function setVersion(dir, file, from, to) {
 function runCheck(dir) {
   return spawnSync(process.execPath, [scriptPath, '--check'], { cwd: dir, encoding: 'utf8' });
 }
+
+test('version targets cover every release manifest', () => {
+  const byFile = (a, b) => a.file.localeCompare(b.file);
+  assert.deepEqual([...VERSION_TARGETS].sort(byFile), [...EXPECTED_TARGETS].sort(byFile));
+});
 
 test('manifest check passes on the repository copy', (t) => {
   const dir = copyReleaseFiles(t);
@@ -69,9 +87,9 @@ test('sync propagates a new package version to every manifest and lock root', (t
   const dependencyVersion = beforeLock.packages[dependencyKey].version;
   const result = syncManifests(dir);
   assert.equal(result.version, '1.2.3');
-  assert.equal(result.updated.length, VERSION_TARGETS.length);
+  assert.deepEqual([...result.updated].sort(), EXPECTED_TARGETS.map((entry) => entry.file).sort());
 
-  for (const target of VERSION_TARGETS.filter((entry) => entry.kind === 'single')) {
+  for (const target of EXPECTED_TARGETS.filter((entry) => entry.kind === 'single')) {
     const json = JSON.parse(readFileSync(join(dir, target.file), 'utf8'));
     const actual = target.file === '.claude-plugin/marketplace.json' ? json.metadata.version : json.version;
     assert.equal(actual, '1.2.3', target.file);
@@ -125,3 +143,41 @@ test('lockfile missing root package version fails clearly', (t) => {
   writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`);
   assert.throws(() => syncManifests(dir, { check: true }), /package-lock\.json root package has no valid version string/);
 });
+
+for (const [label, indent] of [['four-space', 4], ['tab', '\t']]) {
+  test(`lockfile sync preserves ${label} indentation and updates both root versions`, (t) => {
+    const dir = copyReleaseFiles(t);
+    const nextVersion = '1.2.3';
+    const pkgPath = join(dir, 'package.json');
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    pkg.version = nextVersion;
+    writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+
+    const lockPath = join(dir, 'package-lock.json');
+    const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
+    writeFileSync(lockPath, `${JSON.stringify(lock, null, indent)}\n`);
+
+    const beforeCheck = runCheck(dir);
+    assert.equal(beforeCheck.status, 1);
+    assert.ok(beforeCheck.stderr.includes(`version drift: package-lock.json is ${baseVersion}, expected ${nextVersion}`));
+
+    const drift = syncManifests(dir, { check: true });
+    assert.deepEqual(
+      drift.mismatches.find((entry) => entry.file === 'package-lock.json'),
+      { file: 'package-lock.json', actual: baseVersion, expected: nextVersion },
+    );
+
+    const sync = syncManifests(dir);
+    assert.equal(sync.updated.includes('package-lock.json'), true);
+
+    const expectedLock = JSON.parse(JSON.stringify(lock));
+    expectedLock.version = nextVersion;
+    expectedLock.packages[''].version = nextVersion;
+    assert.equal(readFileSync(lockPath, 'utf8'), `${JSON.stringify(expectedLock, null, indent)}\n`);
+
+    const afterCheck = runCheck(dir);
+    assert.equal(afterCheck.status, 0, afterCheck.stderr);
+    assert.equal(afterCheck.stdout, `manifests ok at ${nextVersion}\n`);
+    assert.equal(syncManifests(dir, { check: true }).mismatches.length, 0);
+  });
+}

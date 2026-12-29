@@ -76,6 +76,8 @@ test('openrouter: request construction reaches fetch — method, signal, schema 
   assert.equal(seen.signal.aborted, false);
   const body = JSON.parse(seen.body);
   assert.match(body.messages[0].content, /JSON object matching this schema/);
+  assert.equal(seen.headers['HTTP-Referer'], 'https://github.com/LukeDuke-Bartlett/agentflow');
+  assert.equal(seen.headers['X-Title'], 'agentflow');
 });
 
 // Fake fetch: records calls, returns canned {status, data} responses.
@@ -110,6 +112,8 @@ test('submitBatch posts {endpoint, model, custom_id-keyed requests}', withKey(as
   assert.deepEqual(sent.body.requests.map((x) => x.custom_id), ['c0', 'c1']);
   assert.deepEqual(sent.body.requests[0].body, { a: 1 });
   assert.match(sent.headers.Authorization, /Bearer test-key/);
+  assert.equal(sent.headers['HTTP-Referer'], 'https://github.com/LukeDuke-Bartlett/agentflow');
+  assert.equal(sent.headers['X-Title'], 'agentflow');
 }));
 
 test('submitBatch 400 error names the model; 401 is permissionDenied', withKey(async () => {

@@ -248,7 +248,11 @@ async function statusCmd(cwd, runId, follow) {
   if (!existsSync(path)) { process.stderr.write(`agentflow: no journal for run '${runId}' under ${Journal.dirFor(cwd)}\n`); return 2; }
 
   if (!follow) {
-    const meta = Journal.load(path);
+    let meta = Journal.load(path);
+    // run-end (and the last agent records) may land between the load and the
+    // pid check — reload before declaring an orphan, and print one snapshot.
+    const gone = !meta.ended && ['dead', 'reused'].includes(pidState(meta.runStart ?? {}));
+    if (gone) meta = Journal.load(path);
     const s = meta.runStart ?? {};
     process.stdout.write(`run ${runId}  ${s.script ?? '?'}  harness=${s.harness ?? '?'}  at=${s.at ?? '?'}\n`);
     const cells = [...meta.settled.values()].map((r) => `${r.label}:${r.ok ? 'ok' : 'fail'}`);
@@ -261,17 +265,7 @@ async function statusCmd(cwd, runId, follow) {
       process.stdout.write(`ended: ${meta.ended.reason} at ${meta.ended.at}\n`);
       return endCode(meta.ended);
     }
-    if (['dead', 'reused'].includes(pidState(s))) {
-      // run-end may have landed since the load — recheck before declaring
-      const again = Journal.load(path);
-      if (again.ended) {
-        process.stdout.write(`ended: ${again.ended.reason} at ${again.ended.at}\n`);
-        return endCode(again.ended);
-      }
-      process.stdout.write(orphanNotice(s, runId) + '\n');
-      return 2;
-    }
-    process.stdout.write(`running (pid ${s.pid})\n`);
+    process.stdout.write((gone ? orphanNotice(s, runId) : `running (pid ${s.pid})`) + '\n');
     return 2;
   }
 

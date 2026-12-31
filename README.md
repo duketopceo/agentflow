@@ -177,7 +177,9 @@ flowchart LR
   never needs journal surgery. Strip a settled record only to force
   re-execution of an unchanged spec. If the dead epoch's harness process is
   still running, `--resume` kills its process group first (`spawn` records in
-  the journal carry the pgid).
+  the journal carry the pgid and the process start time). When it cannot prove
+  the process is that harness, it leaves it running, warns, and re-runs the
+  call anyway, so stop the old process first.
 - **Limits you should know:** no sandbox beyond what each CLI enforces, no
   usage/cost numbers in the journal, schema output is parsed, validated against
   a JSON Schema subset, and repair-retried up to 5 times by default.

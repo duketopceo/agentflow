@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 
 // Process start-time verification shared by `agentflow stop`/`list` (cli.mjs)
 // and stray-group reaping (runtime.mjs). A live pid is never proof of identity
@@ -28,5 +29,27 @@ export function procStartMs(pid) {
     const env = { ...process.env, TZ: 'UTC0', LC_ALL: 'C' };
     out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env });
     return lstartToMs(out);
+  }
+}
+
+// Identity of a running process: its start time exactly as the OS reports it.
+// Together with the pid it names one process, whatever its command line says.
+// null means unknown, and unknown must never be signalled.
+export function procIdentity(pid) {
+  try {
+    if (existsSync('/proc/self/stat')) {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      // Fields after the parenthesised command name; starttime is field 22.
+      const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+      const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      return ticks && boot ? `${boot}:${ticks}` : null;
+    }
+    const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+      env: { ...process.env, TZ: 'UTC0', LC_ALL: 'C' },
+    }).trim();
+    return started ? `lstart:${started}` : null;
+  } catch {
+    return null;
   }
 }

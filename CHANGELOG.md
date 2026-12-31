@@ -34,5 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Resumed runs no longer replay stale fingerprinted results when prompt, model, schema, worktree, cwd, permission, routing, or reasoning options change; legacy journal records without fingerprints replay as before.
+- OpenRouter requests are attributed to agentflow.
 - Stray journaled process groups are killed on macOS and Linux only when recorded executable name and process start time match.
 - Process groups with an unverifiable identity or mismatched start time are left alone.

@@ -53,6 +53,25 @@ function processCommand(pgid) {
 // substring such as `eep` must never match `sleep`.
 const exeName = (p) => basename(String(p).trim());
 
+// A harness installed as a script (`#!/usr/bin/env node`, a venv shim) runs
+// with the interpreter as argv[0]; its identity is then the script path.
+const INTERPRETER = /^(node|bun|deno|sh|bash|dash|zsh|python[\d.]*)$/i;
+
+function scriptName(pgid, argv0) {
+  let args;
+  try { args = readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0').slice(1); }
+  catch {
+    try {
+      const command = execFileSync('ps', ['-p', String(pgid), '-ww', '-o', 'command='], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000,
+      }).trim();
+      args = command.split(/\s+/).slice(1);
+    } catch { return null; }
+  }
+  const script = args.find((a) => a && !a.startsWith('-'));
+  return INTERPRETER.test(exeName(argv0)) && script ? exeName(script) : null;
+}
+
 export function reapStrays(spawns, tell = () => {}) {
   for (const [i, rec] of spawns) {
     const pgid = rec?.pid;
@@ -65,7 +84,7 @@ export function reapStrays(spawns, tell = () => {}) {
     }
     const recName = exeName(rec.bin);
     const liveName = exeName(argv0);
-    if (!recName || liveName !== recName) {
+    if (!recName || (liveName !== recName && scriptName(pgid, argv0) !== recName)) {
       tell(`stray check [${i}] ${rec.label}: pgid ${pgid} alive but executable is '${liveName || argv0}' not '${recName || rec.bin}' — left alone`);
       continue;
     }

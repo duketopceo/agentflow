@@ -823,6 +823,22 @@ test('reapStrays kills a live journaled process group, leaves dead and foreign o
   }
 });
 
+test('reapStrays recognises a harness script launched through its interpreter', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'af-interp-'));
+  const bin = join(dir, 'fakeharness');
+  writeFileSync(bin, '#!/usr/bin/env node\nprocess.stdout.write("up");\nsetTimeout(() => {}, 30000);\n', { mode: 0o755 });
+  const child = spawn(bin, [], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const lines = [];
+  try {
+    await new Promise((r) => child.stdout.once('data', r));
+    reapStrays(new Map([[0, { i: 0, label: 'script', pid: child.pid, bin: 'fakeharness', at: new Date().toISOString() }]]), (s) => lines.push(s));
+    assert.ok(lines.some((l) => l.includes('reaped stray [0] script')), `expected a reap, got: ${JSON.stringify(lines)}`);
+  } finally {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('reapStrays refuses a reused pid whose start time does not match the journal', () => {
   const sleeper = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
   try { process.setpgid(sleeper.pid, sleeper.pid); } catch {}

@@ -108,6 +108,22 @@ test('missing target manifest fails the CLI check clearly', (t) => {
   assert.match(result.stderr, /missing manifest: plugin\.json/);
 });
 
+test('the version is read by JSON path: duplicate and escaped keys follow JSON.parse', (t) => {
+  const dir = copyReleaseFiles(t);
+  const file = '.claude-plugin/plugin.json';
+  const path = join(dir, file);
+  const field = `"version": "${baseVersion}"`;
+  const original = readFileSync(path, 'utf8');
+
+  writeFileSync(path, original.replace(field, `${field}, "version": "9.9.9"`));
+  assert.deepEqual(syncManifests(dir, { check: true }).mismatches, [{ file, actual: '9.9.9', expected: baseVersion }]);
+  syncManifests(dir);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).version, baseVersion);
+
+  writeFileSync(path, original.replace(field, `"ver\\u0073ion": "${baseVersion}"`));
+  assert.equal(syncManifests(dir, { check: true }).mismatches.length, 0);
+});
+
 test('CLI check exits non-zero on drift', (t) => {
   const dir = copyReleaseFiles(t);
   setVersion(dir, 'gemini-extension.json', baseVersion, '0.0.1');

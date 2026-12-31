@@ -7,7 +7,10 @@ import { join } from 'node:path';
 // (`--cache`) since an identical prompt can intentionally want fresh results.
 export function cacheKey(adapterName, spec) {
   const h = createHash('sha256');
-  h.update(JSON.stringify([adapterName, spec.model ?? null, spec.via ?? null, spec.permission ?? null, spec.cwd ?? null, spec.schema ?? null, spec.prompt]));
+  const parts = [adapterName, spec.model ?? null, spec.via ?? null, spec.permission ?? null, spec.cwd ?? null, spec.schema ?? null, spec.prompt];
+  // Appended only when set, so entries for calls without them keep their keys.
+  if (spec.reasoningEffort != null || spec.worktree != null) parts.push([spec.reasoningEffort ?? null, spec.worktree ?? null]);
+  h.update(JSON.stringify(parts));
   return h.digest('hex').slice(0, 32);
 }
 

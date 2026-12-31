@@ -16,7 +16,6 @@ export const VERSION_TARGETS = [
   { file: 'package-lock.json', kind: 'lock' },
 ];
 
-const SINGLE_VERSION = /("version"\s*:\s*")([^"]*)(")/;
 
 function parseJson(text, path) {
   try { return JSON.parse(text); }
@@ -34,11 +33,6 @@ function readSourceVersion(root) {
   const path = join(root, 'package.json');
   if (!existsSync(path)) throw new Error('missing source manifest: package.json');
   return requireVersion(parseJson(readFileSync(path, 'utf8'), 'package.json').version, 'package.json');
-}
-
-function replaceOnce(text, pattern, version, label) {
-  if (!pattern.test(text)) throw new Error(`version field not found in ${label}`);
-  return text.replace(pattern, (_, before, _old, after) => `${before}${version}${after}`);
 }
 
 function skipWhitespace(text, index) {
@@ -183,18 +177,23 @@ function setLockVersions(text, version) {
   return next;
 }
 
+const versionPath = (file) =>
+  file === '.claude-plugin/marketplace.json' ? ['metadata', 'version'] : ['version'];
+
+const valueAt = (object, keys) => keys.reduce((value, key) => value?.[key], object);
+
 function updateTarget(text, kind, version, file) {
   if (kind === 'lock') return setLockVersions(text, version);
   parseJson(text, file);
-  return replaceOnce(text, SINGLE_VERSION, version, file);
+  return replaceStringSpan(text, findStringValueSpan(text, versionPath(file), file), version, file);
 }
 
 function targetVersion(text, kind, file, expected) {
+  const parsed = parseJson(text, file);
   if (kind === 'lock') {
-    const parsed = parseJson(text, file);
     return [parsed.version, parsed.packages[''].version].find((value) => value !== expected);
   }
-  return text.match(SINGLE_VERSION)?.[2];
+  return valueAt(parsed, versionPath(file));
 }
 
 export function syncManifests(root, { check = false } = {}) {

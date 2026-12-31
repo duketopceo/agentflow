@@ -83,4 +83,5 @@ recovery procedure including the pacing rule.
 - Once the registry shows the version with provenance, replace "pending" for it
   in this guide and `ROADMAP.md`, and date its `CHANGELOG.md` heading.
 - Add the npm row to the README install table and `docs/publish-matrix.md`.
-- `docs/submissions.md` cursor.directory install note gains the npx path.
+- `docs/submissions.md`: update the version and date in the npm registry row,
+  and add the npx path to the cursor.directory install note.

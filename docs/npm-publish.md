@@ -18,15 +18,15 @@ lifted.
 
 **Next release — 0.3.0 (pending):** Version 0.3.0 is staged in the repository
 with `CHANGELOG.md` and synced manifests. It is not tagged or published yet.
-After merge: confirm `npm test` is green, confirm the GitHub `npm`
-environment has **no `NPM_PUBLISH_KEY` secret** configured, push tag `v0.3.0`
+After merge: confirm `npm test` is green, confirm **no `NPM_PUBLISH_KEY`
+secret** is set at environment, repository, or organization scope, push tag `v0.3.0`
 from the merged default-branch HEAD, approve the `release.yml` `npm`
 environment, and verify the registry shows 0.3.0 with provenance before
 updating the published-version tables. `release.yml` picks its auth path from
 `NPM_PUBLISH_KEY`: when that secret is nonempty it publishes with the token
 and skips `--provenance`; only the empty-secret OIDC path produces provenance.
-If a token secret is set, remove it from the `npm` environment before tagging
-— do not tag until the provenance-capable path is confirmed.
+If a token secret is set, remove it from every scope before tagging —
+do not tag until the provenance-capable path is confirmed.
 
 **Decision (2026-10-13):** published name is **`@lukedaduke/agentflow`** —
 the bare `agentflow` is rejected by npm's similarity guard (`403: too
@@ -69,10 +69,11 @@ recovery procedure including the pacing rule.
    and fails `release.yml`'s tag-matches-`package.json` guard.
 5. After the merge, check out the default branch, pull, and confirm `HEAD`
    matches `origin` (`git fetch origin && git rev-parse HEAD origin/main`).
-6. Check the GitHub `npm` environment credentials: confirm **no
-   `NPM_PUBLISH_KEY` secret** is configured. If it is set, `release.yml`
-   takes the token path, cannot produce provenance, and skips OIDC — remove
-   the secret before tagging.
+6. Check every scope the job can read secrets from: confirm **no
+   `NPM_PUBLISH_KEY` secret** exists on the `npm` environment, the repository,
+   or (for an organization-owned repo) the organization. If any of them sets
+   it, `release.yml` takes the token path, cannot produce provenance, and skips
+   OIDC — remove the secret before tagging.
 7. From the verified merged HEAD, push the matching `vX.Y.Z` tag and approve
    the `release.yml` `npm` environment. The empty-secret OIDC path is the
    only provenance-capable publish; do not publish with a long-lived token.

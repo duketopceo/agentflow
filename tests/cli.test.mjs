@@ -503,21 +503,22 @@ test('run-id path traversal is rejected for status and --run-id', async () => {
   } finally { f.cleanup(); }
 });
 
-test('lstartToMs resolves either occurrence of a repeated DST hour', () => {
+test('lstartToMs reads ps output as UTC, whatever the local timezone', () => {
   const prevTz = process.env.TZ;
   process.env.TZ = 'America/New_York';
   try {
-    const wall = 'Sun Nov  1 01:30:00 2026';
-    const first = Date.parse('2026-11-01T05:30:00Z');
-    const second = Date.parse('2026-11-01T06:30:00Z');
-    assert.equal(lstartToMs(wall, first), first);
-    assert.equal(lstartToMs(wall, second), second);
-    // Spring-forward wall time is unambiguous — no spurious earlier instant.
-    const spring = 'Sun Mar  8 03:30:00 2026';
-    const real = Date.parse('2026-03-08T07:30:00Z');
-    assert.equal(lstartToMs(spring, real), real);
-    assert.equal(lstartToMs(spring, Date.parse('2026-03-08T06:30:00Z')), real);
+    // 01:30 occurs twice locally on this day; in UTC the two starts differ.
+    assert.equal(lstartToMs('Sun Nov  1 05:30:00 2026'), Date.parse('2026-11-01T05:30:00Z'));
+    assert.equal(lstartToMs('Sun Nov  1 06:30:00 2026\n'), Date.parse('2026-11-01T06:30:00Z'));
+    assert.throws(() => lstartToMs(''), /no valid lstart/);
   } finally {
     if (prevTz === undefined) delete process.env.TZ; else process.env.TZ = prevTz;
   }
+});
+
+test('ps lstart under TZ=UTC0 matches the real start time', () => {
+  const env = { ...process.env, TZ: 'UTC0', LC_ALL: 'C' };
+  const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env });
+  const started = Date.now() - process.uptime() * 1000;
+  assert.ok(Math.abs(lstartToMs(out) - started) < 5_000, `lstart ${out} vs ${new Date(started).toISOString()}`);
 });

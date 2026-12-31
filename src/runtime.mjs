@@ -75,7 +75,7 @@ export function reapStrays(spawns, tell = () => {}) {
       continue;
     }
     let startedMs;
-    try { startedMs = procStartMs(pgid, at); }
+    try { startedMs = procStartMs(pgid); }
     catch (e) {
       tell(`stray check [${i}] ${rec.label}: pgid ${pgid} start time unverifiable (${e.message}) — left alone`);
       continue;

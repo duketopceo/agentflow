@@ -332,7 +332,7 @@ function pidState(rs) {
   if (cmdline !== null && cmdline !== '' && !cmdline.includes('agentflow')) return 'reused';
   const at = Date.parse(rs.at);
   if (!Number.isFinite(at)) return 'live-unverified';
-  try { if (Math.abs(procStartMs(pid, at) - at) > 5_000) return 'reused'; }
+  try { if (Math.abs(procStartMs(pid) - at) > 5_000) return 'reused'; }
   catch { return 'live-unverified'; }
   return 'live';
 }

@@ -35,6 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Resumed runs no longer replay stale fingerprinted results when prompt, model, schema, worktree, cwd, permission, routing, or reasoning options change; legacy journal records without fingerprints replay as before.
 - OpenRouter requests are attributed to agentflow.
-- `--cache` no longer returns a result recorded under a different reasoning effort, worktree option or per-call harness. Existing cache entries for calls that set any of these are not reused; other entries are unaffected.
+- `--cache` no longer returns a result recorded under a different reasoning effort, worktree option or per-call harness. The first run after upgrading does not reuse cache entries written by earlier versions; those calls run again. `--resume` from an older journal is unaffected.
 - Stray journaled process groups are killed on macOS and Linux only when the live process reports exactly the start time journaled at spawn.
 - Other live process groups, including those journaled by earlier versions, are left alone with a warning that the call will run again beside them.

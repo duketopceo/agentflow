@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import { runScript, fpOf, reapStrays } from '../src/runtime.mjs';
 import { Journal } from '../src/journal.mjs';
 import echo, { calls } from '../src/adapters/echo.mjs';
 import { adapters } from '../src/adapters/index.mjs';
-import { spawnAgent, spawnProcess } from '../src/adapters/base.mjs';
+import { spawnAgent } from '../src/adapters/base.mjs';
 import { procIdentity } from '../src/process.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -479,6 +479,33 @@ test('cache keys for calls without the new fields are unchanged', () => {
   assert.equal(cacheKey('echo', spec), old);
 });
 
+test('cache: entries from earlier versions are not reused, and --resume still replays', async () => {
+  const f = fixture();
+  try {
+    f.writeScript(`const a = await agent('q', {label:'a'});
+log('RESULT:' + JSON.stringify(a.text));`);
+    const first = await f.run({ cache: true });
+    const dir = join(f.dir, '.agentflow', 'cache');
+    const [name] = readdirSync(dir);
+    const legacy = JSON.stringify({ result: { text: 'other harness', json: null }, at: new Date().toISOString() });
+
+    writeFileSync(join(dir, name), legacy);
+    await f.run({ cache: true });
+    assert.equal(calls.length, 1);
+    assert.match(f.lastResult(), /^echo\[a\]/);
+    // The re-run replaced the entry, so the next one hits it.
+    await f.run({ cache: true });
+    assert.equal(calls.length, 0);
+
+    writeFileSync(join(dir, name), legacy);
+    await f.run({ cache: true, resumeId: first.runId });
+    assert.equal(calls.length, 0);
+    assert.match(f.lastResult(), /^echo\[a\]/);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('nondeterministic calls are blocked at runtime by default', async () => {
   const f = fixture();
   try {
@@ -878,12 +905,29 @@ test('reapStrays warns about, and does not kill, a group whose leader has exited
   }
 });
 
-test('a spawned harness journals its start identity', async () => {
-  let seen;
-  await new Promise((resolve) => {
-    spawnProcess(['sleep', '0.2'], { onSpawn: (pid) => { seen = procIdentity(pid); } }).then(resolve);
-  });
-  assert.equal(typeof seen, 'string');
+test('the runtime journals the start identity of the harness it spawned', async () => {
+  const f = fixture();
+  // The harness reports its own identity, so the record is checked exactly.
+  const self = `import(${JSON.stringify(new URL('../src/process.mjs', import.meta.url).href)})`
+    + `.then((m) => { process.stdout.write(m.procIdentity(process.pid)); })`;
+  const harness = {
+    name: 'procfixture', requiredFlags: [], permissionDeniedPatterns: [],
+    buildArgv: () => [process.execPath, '-e', self],
+    parse: (r) => ({ text: r.stdout, json: null }),
+    spawnAgent(spec) { return spawnAgent(this, spec); },
+  };
+  try {
+    f.writeScript(`await agent('x', {label:'a'});`);
+    const res = await f.run({ adapter: harness });
+    // Raw lines: Journal.load drops spawn records of settled calls.
+    const records = readFileSync(Journal.pathFor(f.dir, res.runId), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const spawned = records.find((r) => r.type === 'spawn');
+    const own = records.find((r) => r.type === 'agent').result.text;
+    assert.ok(own, 'fixture harness reported no identity');
+    assert.equal(spawned.start, own);
+  } finally {
+    f.cleanup();
+  }
 });
 
 test('--resume warns before re-running a call whose stray it cannot prove', async () => {

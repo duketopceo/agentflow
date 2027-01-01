@@ -20,8 +20,7 @@ delivered as a portable subprocess runner.
 
 ![agentflow social card: the mark, wordmark and an illustrative run ledger](assets/brand/social-card.png)
 
-> The image is a design proposal with illustrative log lines, not a capture.
-> TODO: replace with a real terminal recording of `agentflow tail` on a live run (needs paid or free-tier model calls, so it was not recorded here).
+> The image is illustrative: the run ledger is sample content, not a live capture.
 
 ## Install
 
@@ -178,7 +177,9 @@ flowchart LR
   never needs journal surgery. Strip a settled record only to force
   re-execution of an unchanged spec. If the dead epoch's harness process is
   still running, `--resume` kills its process group first (`spawn` records in
-  the journal carry the pgid).
+  the journal carry the pgid and the process start time). When it cannot prove
+  the process is that harness, it leaves it running, warns, and re-runs the
+  call anyway, so stop the old process first.
 - **Limits you should know:** no sandbox beyond what each CLI enforces, no
   usage/cost numbers in the journal, schema output is parsed, validated against
   a JSON Schema subset, and repair-retried up to 5 times by default.
@@ -213,11 +214,11 @@ checkout; `clean` reclaims them after the run ends.
 
 ## Status
 
-Early development, v0.2. Plans and priorities are in [ROADMAP.md](ROADMAP.md).
+Early development, v0.3. Plans and priorities are in [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
-Run `node --test`. Keep changes small and add a test for adapter behaviour; see
+Run `npm test`. Keep changes small and add a test for adapter behaviour; see
 `docs/solutions/agent-orchestration/` for the invariants (notably that every
 `spawnAgent` override must call `applyVia`). Open a PR; the default branch is
 protected.

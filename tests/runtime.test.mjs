@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { cacheKey } from '../src/cache.mjs';
 import { runScript, fpOf, reapStrays } from '../src/runtime.mjs';
 import { Journal } from '../src/journal.mjs';
 import echo, { calls } from '../src/adapters/echo.mjs';
 import { adapters } from '../src/adapters/index.mjs';
 import { spawnAgent } from '../src/adapters/base.mjs';
+import { procIdentity } from '../src/process.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -452,6 +455,57 @@ log('R:' + a.text + '|' + b.text);`);
   }
 });
 
+test('cache: reasoningEffort, worktree and per-call harness are part of the key', async () => {
+  const f = fixture();
+  try {
+    const run = async (opts) => {
+      f.writeScript(`await agent('same', {label:'a'${opts}});`);
+      await f.run({ cache: true });
+      return calls.length;
+    };
+    assert.equal(await run(''), 1);
+    assert.equal(await run(", reasoningEffort:'low'"), 1);
+    assert.equal(await run(", reasoningEffort:'high'"), 1);
+    assert.equal(await run(", worktree:true"), 1);
+    assert.equal(await run(", reasoningEffort:'high'"), 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('cache keys for calls without the new fields are unchanged', () => {
+  const spec = { prompt: 'p', model: 'm', cwd: '/c' };
+  const old = createHash('sha256').update(JSON.stringify(['echo', 'm', null, null, '/c', null, 'p'])).digest('hex').slice(0, 32);
+  assert.equal(cacheKey('echo', spec), old);
+});
+
+test('cache: entries from earlier versions are not reused, and --resume still replays', async () => {
+  const f = fixture();
+  try {
+    f.writeScript(`const a = await agent('q', {label:'a'});
+log('RESULT:' + JSON.stringify(a.text));`);
+    const first = await f.run({ cache: true });
+    const dir = join(f.dir, '.agentflow', 'cache');
+    const [name] = readdirSync(dir);
+    const legacy = JSON.stringify({ result: { text: 'other harness', json: null }, at: new Date().toISOString() });
+
+    writeFileSync(join(dir, name), legacy);
+    await f.run({ cache: true });
+    assert.equal(calls.length, 1);
+    assert.match(f.lastResult(), /^echo\[a\]/);
+    // The re-run replaced the entry, so the next one hits it.
+    await f.run({ cache: true });
+    assert.equal(calls.length, 0);
+
+    writeFileSync(join(dir, name), legacy);
+    await f.run({ cache: true, resumeId: first.runId });
+    assert.equal(calls.length, 0);
+    assert.match(f.lastResult(), /^echo\[a\]/);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test('nondeterministic calls are blocked at runtime by default', async () => {
   const f = fixture();
   try {
@@ -773,38 +827,129 @@ test('retries: permissionDenied and timeout are never retried', async () => {
   }
 });
 
-test('reapStrays kills a live journaled process group, leaves dead and foreign ones', async () => {
-  const sleeper = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
-  try { process.setpgid(sleeper.pid, sleeper.pid); } catch {}
+const exited = (child) => new Promise((r) => {
+  if (child.exitCode !== null || child.signalCode !== null) return r(true);
+  const timer = setTimeout(() => r(false), 500);
+  child.once('exit', () => { clearTimeout(timer); r(true); });
+});
+
+// kill(pid, 0) still succeeds on a killed child until node reaps it, so wait
+// for the exit event before calling a process a survivor.
+async function reapAndWatch(rec, { command = 'sleep', args = ['30'] } = {}) {
+  const child = spawn(command, args, { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
   const lines = [];
-  const tell = (s) => lines.push(s);
   try {
-    // Live group, matching binary name -> killed.
-    reapStrays(new Map([[0, { i: 0, label: 'U2', pid: sleeper.pid, bin: 'sleep' }]]), tell);
-    await new Promise((r) => setTimeout(r, 100));
-    assert.throws(() => process.kill(sleeper.pid, 0), /ESRCH/);
-    assert.ok(lines.some((l) => l.includes('reaped stray [0] U2')));
-
-    // Already-dead pgid -> skipped silently.
-    lines.length = 0;
-    reapStrays(new Map([[1, { i: 1, label: 'dead', pid: sleeper.pid, bin: 'sleep' }]]), tell);
-    assert.equal(lines.length, 0);
+    await new Promise((r) => child.once('spawn', r));
+    reapStrays(new Map([[0, { i: 0, label: 'unit', pid: child.pid, ...rec(child.pid) }]]), (s) => lines.push(s));
+    return { died: await exited(child), lines, child };
   } finally {
-    try { process.kill(-sleeper.pid, 'SIGKILL'); } catch {}
-    try { sleeper.kill('SIGKILL'); } catch {}
+    try { process.kill(-child.pid, 'SIGKILL'); } catch {}
   }
+}
 
-  // argv0 mismatch (pid reuse guard) -> left alone with a warning.
-  const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
-  try { process.setpgid(other.pid, other.pid); } catch {}
+function assertLeftAlone({ died, lines }) {
+  assert.equal(died, false, 'process was killed');
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.match(lines[0], /^WARNING: .*left alone.*will run again/);
+}
+
+test('reapStrays kills the journaled process, then stays silent once it is gone', async () => {
+  let start;
+  const { died, lines, child } = await reapAndWatch((pid) => ({ start: (start = procIdentity(pid)) }));
+  assert.equal(died, true);
+  assert.match(lines.join(), /reaped stray \[0\] unit/);
+
+  const again = [];
+  reapStrays(new Map([[0, { i: 0, label: 'unit', pid: child.pid, start }]]), (s) => again.push(s));
+  assert.deepEqual(again, []);
+});
+
+test('reapStrays identifies a script in a spaced path behind interpreter options', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'af interp '));
+  const command = join(dir, 'fake harness');
+  writeFileSync(command, '#!/usr/bin/env -S node --stack-size 2000\nsetTimeout(() => {}, 30000);\n', { mode: 0o755 });
   try {
-    lines.length = 0;
-    reapStrays(new Map([[2, { i: 2, label: 'foreign', pid: other.pid, bin: 'opencode' }]]), tell);
-    assert.ok(lines.some((l) => l.includes('left alone')));
-    assert.doesNotThrow(() => process.kill(other.pid, 0)); // still alive
+    const { died } = await reapAndWatch((pid) => ({ start: procIdentity(pid) }), { command, args: [] });
+    assert.equal(died, true);
   } finally {
-    try { process.kill(-other.pid, 'SIGKILL'); } catch {}
-    try { other.kill('SIGKILL'); } catch {}
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reapStrays leaves a reused pid alone', async () => {
+  assertLeftAlone(await reapAndWatch((pid) => ({ start: `${procIdentity(pid)}0`, bin: 'sleep', at: new Date().toISOString() })));
+});
+
+test('reapStrays leaves a record without a start identity alone, even if name and time match', async () => {
+  for (const start of [undefined, null, '']) {
+    assertLeftAlone(await reapAndWatch(() => ({ start, bin: 'sleep', at: new Date().toISOString() })));
+  }
+});
+
+test('reapStrays warns about, and does not kill, a group whose leader has exited', async () => {
+  const leader = spawn('sh', ['-c', 'sleep 30 & exit 0'], { detached: true, stdio: 'ignore' });
+  const start = procIdentity(leader.pid);
+  await new Promise((r) => leader.once('exit', r));
+  try {
+    // null/null must not count as a match: an identity that could not be read
+    // at spawn proves nothing about a group that cannot be read now.
+    for (const recorded of [start, null]) {
+      const lines = [];
+      reapStrays(new Map([[0, { i: 0, label: 'unit', pid: leader.pid, start: recorded }]]), (s) => lines.push(s));
+      await new Promise((r) => setTimeout(r, 200));
+      assert.doesNotThrow(() => process.kill(-leader.pid, 0));
+      assert.match(lines.join(), /^WARNING: .*left alone/);
+    }
+  } finally {
+    try { process.kill(-leader.pid, 'SIGKILL'); } catch {}
+  }
+});
+
+test('the runtime journals the start identity of the harness it spawned', async () => {
+  const f = fixture();
+  // The harness reports its own identity, so the record is checked exactly.
+  const self = `import(${JSON.stringify(new URL('../src/process.mjs', import.meta.url).href)})`
+    + `.then((m) => { process.stdout.write(m.procIdentity(process.pid)); })`;
+  const harness = {
+    name: 'procfixture', requiredFlags: [], permissionDeniedPatterns: [],
+    buildArgv: () => [process.execPath, '-e', self],
+    parse: (r) => ({ text: r.stdout, json: null }),
+    spawnAgent(spec) { return spawnAgent(this, spec); },
+  };
+  try {
+    f.writeScript(`await agent('x', {label:'a'});`);
+    const res = await f.run({ adapter: harness });
+    // Raw lines: Journal.load drops spawn records of settled calls.
+    const records = readFileSync(Journal.pathFor(f.dir, res.runId), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const spawned = records.find((r) => r.type === 'spawn');
+    const own = records.find((r) => r.type === 'agent').result.text;
+    assert.ok(own, 'fixture harness reported no identity');
+    assert.equal(spawned.start, own);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test('--resume warns before re-running a call whose stray it cannot prove', async () => {
+  const f = fixture();
+  const stray = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+  try {
+    f.writeScript(`await agent('x', {label:'a'});`);
+    const first = await f.run();
+    const path = Journal.pathFor(f.dir, first.runId);
+    const records = readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const kept = records.filter((r) => r.type === 'run-start');
+    kept.push({ type: 'spawn', i: 0, label: 'a', pid: stray.pid, bin: 'sleep', at: new Date().toISOString() });
+    writeFileSync(path, kept.map((r) => JSON.stringify(r)).join('\n') + '\n');
+
+    f.lines.length = 0;
+    await f.run({ resumeId: first.runId });
+    assert.ok(f.lines.some((l) => l.includes('WARNING') && l.includes('will run again')), JSON.stringify(f.lines));
+    assert.equal(calls.length, 1);
+    assert.equal(await exited(stray), false);
+  } finally {
+    try { process.kill(-stray.pid, 'SIGKILL'); } catch {}
+    f.cleanup();
   }
 });
 

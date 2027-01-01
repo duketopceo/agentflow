@@ -9,6 +9,7 @@ import { cacheKey, cacheRead, cacheWrite } from './cache.mjs';
 import { validateJson } from './adapters/base.mjs';
 import { getAdapter } from './adapters/index.mjs';
 import { Spine } from './spine.mjs';
+import { procIdentity } from './process.mjs';
 
 const KNOWN_AGENT_OPTS = new Set(['label', 'model', 'schema', 'worktree', 'cwd', 'timeout', 'permission', 'via', 'reasoningEffort', 'retries', 'schemaRetries', 'fetchImpl', 'harness']);
 const DEFAULT_GRACE_MS = 8000;
@@ -30,18 +31,23 @@ const replayable = (rec, fp) => rec != null && (rec.fp == null || rec.fp === fp)
 // call never settled is a mid-execution orphan: if the process group is still
 // alive it keeps mutating the checkout while the resumed run re-issues the
 // same unit. The journaled pid doubles as the group id (adapters spawn
-// detached + setpgid). /proc is the only portable liveness+identity check we
-// have: no /proc entry means the group is already gone; an argv[0] that does
-// not name the recorded binary means pid reuse — leave it alone either way.
+// detached + setpgid). Pids get reused, so there is one identity rule: the
+// live process must report exactly the start time journaled at spawn.
+// Anything else is left alone, with a warning if the group may still be alive.
+function groupAlive(pgid) {
+  try { process.kill(-pgid, 0); return true; }
+  catch (e) { return e.code === 'EPERM'; }
+}
+
 export function reapStrays(spawns, tell = () => {}) {
   for (const [i, rec] of spawns) {
     const pgid = rec?.pid;
     if (typeof pgid !== 'number' || pgid <= 1) continue;
-    let argv0;
-    try { argv0 = readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0')[0]; }
-    catch { continue; }
-    if (!argv0.includes(rec.bin ?? '')) {
-      tell(`stray check [${i}] ${rec.label}: pgid ${pgid} alive but argv0 is '${argv0}' not '${rec.bin}' — left alone`);
+    const live = procIdentity(pgid);
+    if (live === null && !groupAlive(pgid)) continue;
+    if (!rec.start || live !== rec.start) {
+      tell(`WARNING: stray check [${i}] ${rec.label}: process group ${pgid} is alive but cannot be proven to be this call's harness — left alone. `
+        + `This call will run again and the two may edit the same checkout; check it with \`ps -g ${pgid}\` and stop it first if it is the old harness.`);
       continue;
     }
     try { process.kill(-pgid, 'SIGKILL'); }
@@ -287,7 +293,7 @@ export async function runScript(opts) {
     }
     if (rec != null) logLine(`replay miss [${i}] ${spec.label} — call changed since run, re-executing`);
 
-    const cKey = cache ? cacheKey(adapter.name, { ...spec, cwd: spec.cwd ?? cwd }) : null;
+    const cKey = cache ? cacheKey(callAdapter.name, { ...spec, cwd: spec.cwd ?? cwd }) : null;
     if (cKey) {
       const hit = cacheRead(cwd, cKey);
       if (hit !== undefined) {
@@ -300,7 +306,7 @@ export async function runScript(opts) {
     // Report each spawned harness child so a dead parent can't leave a live
     // process group mutating the checkout unseen (reaped on --resume).
     spec.onSpawn = (pid, bin) =>
-      journal.append({ type: 'spawn', i, label: spec.label, pid, bin, at: new Date().toISOString() });
+      journal.append({ type: 'spawn', i, label: spec.label, pid, bin, start: procIdentity(pid), at: new Date().toISOString() });
     // Journaling lives inside the task so inFlight.empty => durable record.
     // Returns {cancelled:true} when the call never genuinely ran: drained
     // queue, aborted spawn, or a failure caused by our own abort. Cancelled

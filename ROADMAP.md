@@ -18,7 +18,7 @@ feasibility and a simpler alternative.
 | U7 validated structured output | Done | Next · medium · PR #49 (2026-10-24) |
 | U8 per-agent usage in the journal | Done | Next · medium · PR #17, #36 |
 | U9 workflow library from documented patterns | Done | Next · easy · PR #51 (`audit`/`migrate` + `cwd` global) |
-| U10 single source for plugin manifests | Planned | Next · easy · `scripts/sync-manifests.mjs` not yet added |
+| U10 single source for plugin manifests | Done | Next · easy · `scripts/sync-manifests.mjs` + `tests/manifests.test.mjs` |
 | U11 refresh dated research docs | Done | Next · easy · PR #50 (2026-10-24) |
 | U12 terminal progress view (`agentflow watch`) | Done | Later · medium · PR #14, #18, #35, #42, #44 |
 | U13 OpenRouter batch adapter | Done | Later · hard · PR #11 (2026-10-11) — shipped |
@@ -42,6 +42,8 @@ feasibility and a simpler alternative.
 - [x] Worker sandboxing decision (`srt` now; smokescreen/OpenShell deferred) — [plan](docs/plans/2026-10-19-003-eval-worker-sandboxing-plan.md) (PR #55)
 - [x] Per-call harness opt + pgid reaping + ops fixes (PR #56)
 - [x] Debug spine (`AGENTFLOW_DEBUG=1`) + macOS-compatible stop/detach fixes (PR #59)
+
+v0.3.0 release prep is staged at version 0.3.0: manifest version sync, changelog, status docs, macOS `reapStrays` fix, and macOS CI. Tag and npm publication remain pending.
 
 ## Active plan: chronological parallel build
 
